@@ -1,0 +1,268 @@
+{% extends "layout.html" %}
+
+{% block title %}
+    Recurring
+{% endblock %}
+
+{% block main %}
+
+<h2 class="recurring-title">Recurring Transactions</h2>
+<p class="recurring-subtitle">Transactions that appear more than once, grouped by how often they recur.</p>
+
+{% if recurring %}
+<div class="recurring-wrap">
+    <table class="transactions-table recurring-table">
+        <thead>
+            <tr>
+                <th class="checkbox-cell"></th>
+                <th>Transaction</th>
+                <th>Amount</th>
+                <th>Type</th>
+                <th>Frequency</th>
+                <th>Occurrences</th>
+                <th>Last Seen</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for r in recurring %}
+            <tr class="recurring-row" data-index="{{ loop.index0 }}">
+                <td class="checkbox-cell">
+                    <input type="checkbox" class="recurring-checkbox" data-index="{{ loop.index0 }}" data-type="{{ r.type }}">
+                </td>
+                <td>{{ r.name }}</td>
+                <td>{{ r.amount | usd }}</td>
+                <td>{{ r.type | capitalize }}</td>
+                <td>
+                    <span class="freq-badge freq-{{ r.frequency | lower | replace('-', '') }}">
+                        {{ r.frequency }}
+                    </span>
+                </td>
+                <td>{{ r.occurrences }}×</td>
+                <td>{{ r.last_date | format_date }}</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+
+<div id="recurring-chart-section" class="recurring-chart-section" hidden>
+    <h3 class="recurring-chart-title"></h3>
+    <div class="chart-wrap recurring-chart-wrap">
+        <canvas id="recurringChart"></canvas>
+    </div>
+</div>
+
+<div id="recurring-mix-popup" class="cat-popup-overlay" hidden>
+    <div class="cat-popup-box">
+        <p>You can't combine expenses and deposits in the same chart. Uncheck the current selection first if you want to switch types.</p>
+        <div class="cat-popup-btns">
+            <button id="recurring-mix-ok" type="button">OK</button>
+        </div>
+    </div>
+</div>
+
+<script src="/static/vendor/chart.umd.min.js"></script>
+<script>
+    (function () {
+        const recurringData = {{ recurring | tojson }};
+        const monthAbbr = ['Jan','Feb','Mar','Apr','May','Jun',
+                           'Jul','Aug','Sep','Oct','Nov','Dec'];
+
+        const section = document.getElementById('recurring-chart-section');
+        const titleEl = section.querySelector('.recurring-chart-title');
+        const canvas  = document.getElementById('recurringChart');
+        const checkboxes = document.querySelectorAll('.recurring-checkbox');
+        const popup   = document.getElementById('recurring-mix-popup');
+        const popupOk = document.getElementById('recurring-mix-ok');
+
+        const selected = [];
+        let chart = null;
+
+        function hexToRgb(h) {
+            const v = parseInt(h.slice(1), 16);
+            return [(v >> 16) & 255, (v >> 8) & 255, v & 255];
+        }
+        function rgbToHex(r, g, b) {
+            return '#' + [r, g, b]
+                .map(x => Math.round(x).toString(16).padStart(2, '0'))
+                .join('');
+        }
+        function lerpColor(a, b, t) {
+            const ca = hexToRgb(a), cb = hexToRgb(b);
+            return rgbToHex(
+                ca[0] + (cb[0] - ca[0]) * t,
+                ca[1] + (cb[1] - ca[1]) * t,
+                ca[2] + (cb[2] - ca[2]) * t
+            );
+        }
+
+        const totalLabelPlugin = {
+            id: 'totalLabel',
+            afterDatasetsDraw(c) {
+                const ctx = c.ctx;
+                const totals = c.$totals || [];
+                ctx.save();
+                ctx.fillStyle = '#ffffff';
+                ctx.font = 'bold 12px Arial';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'bottom';
+                const meta = c.getDatasetMeta(c.data.datasets.length - 1);
+                if (!meta) { ctx.restore(); return; }
+                totals.forEach((total, i) => {
+                    if (!total || total <= 0) return;
+                    const bar = meta.data[i];
+                    if (!bar) return;
+                    ctx.fillText(
+                        '$' + total.toLocaleString('en-US', {
+                            minimumFractionDigits: 0,
+                            maximumFractionDigits: 0
+                        }),
+                        bar.x,
+                        bar.y - 4
+                    );
+                });
+                ctx.restore();
+            }
+        };
+
+        function showMixPopup() {
+            popup.hidden = false;
+        }
+
+        popupOk.addEventListener('click', () => { popup.hidden = true; });
+        popup.addEventListener('click', (e) => {
+            if (e.target === popup) popup.hidden = true;
+        });
+
+        function rerender() {
+            if (selected.length === 0) {
+                section.hidden = true;
+                if (chart) { chart.destroy(); chart = null; }
+                return;
+            }
+
+            // Determine the union month range across all selections.
+            let minKey = null, maxKey = null;
+            selected.forEach(idx => {
+                const h = recurringData[idx].history;
+                if (!h.length) return;
+                const fk = h[0].year * 12 + (h[0].month - 1);
+                const lk = h[h.length - 1].year * 12 + (h[h.length - 1].month - 1);
+                if (minKey === null || fk < minKey) minKey = fk;
+                if (maxKey === null || lk > maxKey) maxKey = lk;
+            });
+
+            const months = [];
+            for (let k = minKey; k <= maxKey; k++) {
+                months.push({ year: Math.floor(k / 12), month: (k % 12) + 1, key: k });
+            }
+
+            const n = selected.length;
+            const datasets = selected.map((idx, i) => {
+                const r = recurringData[idx];
+                const byKey = {};
+                r.history.forEach(h => {
+                    byKey[h.year * 12 + (h.month - 1)] = h.value;
+                });
+                const t = n <= 1 ? 0 : i / (n - 1);
+                return {
+                    label: r.name,
+                    data: months.map(mm => byKey[mm.key] || 0),
+                    backgroundColor: lerpColor('#156082', '#00BE4D', t),
+                    borderWidth: 0,
+                    borderRadius: 0,
+                    stack: 'recurring'
+                };
+            });
+
+            const labels = months.map(mm => monthAbbr[mm.month - 1] + ' ' + mm.year);
+            const totals = months.map((_, i) =>
+                datasets.reduce((sum, ds) => sum + (ds.data[i] || 0), 0)
+            );
+
+            const kind = recurringData[selected[0]].type;
+            titleEl.textContent = n === 1
+                ? recurringData[selected[0]].name + ' — monthly ' + kind + ' over time'
+                : 'Selected ' + (kind === 'deposit' ? 'deposits' : 'expenses') + ' — monthly totals';
+
+            section.hidden = false;
+
+            if (chart) chart.destroy();
+
+            chart = new Chart(canvas.getContext('2d'), {
+                type: 'bar',
+                data: { labels, datasets },
+                plugins: [totalLabelPlugin],
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    layout: { padding: { top: 24 } },
+                    plugins: {
+                        legend: {
+                            position: 'right',
+                            labels: { color: '#ffffff', boxWidth: 14 }
+                        },
+                        tooltip: {
+                            callbacks: {
+                                label: (c) => c.dataset.label + ': $' +
+                                    c.parsed.y.toLocaleString('en-US', {
+                                        minimumFractionDigits: 2,
+                                        maximumFractionDigits: 2
+                                    })
+                            }
+                        }
+                    },
+                    scales: {
+                        x: {
+                            stacked: true,
+                            ticks: { color: '#cccccc' },
+                            grid:  { color: 'rgba(255,255,255,0.08)' }
+                        },
+                        y: {
+                            stacked: true,
+                            beginAtZero: true,
+                            ticks: {
+                                color: '#cccccc',
+                                callback: v => '$' + v.toLocaleString()
+                            },
+                            grid: { color: 'rgba(255,255,255,0.08)' },
+                            grace: '10%'
+                        }
+                    }
+                }
+            });
+            chart.$totals = totals;
+        }
+
+        checkboxes.forEach(cb => {
+            cb.addEventListener('change', (e) => {
+                const idx = parseInt(e.target.dataset.index, 10);
+                const thisType = e.target.dataset.type;
+
+                if (e.target.checked) {
+                    const mixesTypes = selected.some(i => recurringData[i].type !== thisType);
+                    if (mixesTypes) {
+                        e.target.checked = false;
+                        showMixPopup();
+                        return;
+                    }
+                    if (!selected.includes(idx)) selected.push(idx);
+                } else {
+                    const pos = selected.indexOf(idx);
+                    if (pos !== -1) selected.splice(pos, 1);
+                }
+
+                const wasHidden = section.hidden;
+                rerender();
+                if (wasHidden && !section.hidden) {
+                    section.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                }
+            });
+        });
+    })();
+</script>
+{% else %}
+<p class="recurring-empty">No recurring expenses detected yet. Add more transactions to see patterns.</p>
+{% endif %}
+
+{% endblock %}

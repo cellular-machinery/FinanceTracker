@@ -1,0 +1,509 @@
+{% extends "layout.html" %}
+
+{% block title %}
+    Home
+{% endblock %}
+
+{% block main %}
+
+    <div class="table-toolbar">
+        <button type="button" id="delete-btn" class="btn-delete" data-bs-toggle="modal" data-bs-target="#deleteConfirmModal" style="display:none;">Delete</button>
+    </div>
+
+    <h3>User Balance: <span id="user-balance" data-original="{{ userBalance }}">{{userBalance | usd}}</span><span id="filter-label" style="display:none; font-size:0.75rem; color:#aaaaaa; margin-left:8px;">(filtered)</span></h3>
+    <br>
+
+    <form id="delete-form" action="/delete" method="post">
+        <table class="transactions-table">
+            <thead>
+                <tr>
+                    <th class="checkbox-cell">
+                        <input type="checkbox" id="select-all-checkbox" class="select-all-checkbox" aria-label="Select all transactions">
+                    </th>
+                    <th>Transaction</th>
+                    <th id="cat-filter-th" class="cat-filter-th">
+                        <span class="cat-filter-inner">Category <span class="cat-filter-chevron">▼</span></span>
+                    </th>
+                    <th>Value</th>
+                    <th>Type</th>
+                    <th id="date-filter-th" class="date-filter-th">
+                        <span class="date-filter-inner">Date <span class="date-filter-chevron">▼</span></span>
+                    </th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for entry in entries %}
+                <tr data-ym="{{ entry['date'][:7] }}" data-category="{{ entry['category'] }}" data-value="{{ entry['value'] }}" data-type="{{ entry['type'] }}">
+                    <td class="checkbox-cell">
+                        <input type="checkbox" class="delete-checkbox" name="ids" value="{{ entry['id'] }}" aria-label="Select transaction">
+                    </td>
+                    <td class="transaction-name-cell" data-tx-id="{{ entry['id'] }}">
+                        <span class="transaction-name-text">{{entry["transaction_name"]}}</span>
+                    </td>
+                    <td class="category-cell" data-tx-id="{{ entry['id'] }}" data-category="{{ entry['category'] }}">
+                        <span class="category-text">{{ entry['category'] }}</span><span class="category-chevron">▼</span>
+                    </td>
+                    <td>{{entry["value"] | usd}}</td>
+                    <td>{{entry["type"] | capitalize}}</td>
+                    <td class="date-cell">
+                        {{entry["date"] | format_date}}
+                        <button type="button" class="add-plus-btn" data-bs-toggle="modal" data-bs-target="#addModal" aria-label="Add transaction">+</button>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </form>
+
+    <div class="modal fade" id="addModal" tabindex="-1" aria-labelledby="addModalLabel" aria-hidden="true">
+        <div class="modal-dialog modal-lg modal-dialog-centered">
+            <div class="modal-content add-modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title" id="addModalLabel">Add Transaction</h5>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body">
+                    <form action="/add" method="post" class="add-form">
+                        <input autocomplete="off" autofocus name="transaction" placeholder="Transaction" type="text">
+                        <input name="category" placeholder="Category" type="text">
+                        <input name="value" placeholder="$ Value" type="number" step="0.01" min="0.00">
+                        <select name="transType">
+                            <option value="expense" selected>Expense</option>
+                            <option value="deposit">Deposit</option>
+                        </select>
+                        <input name="date" type="date">
+                        <button type="submit" class="btn-submit">Add Transaction</button>
+                    </form>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="modal fade" id="deleteConfirmModal" tabindex="-1" aria-labelledby="deleteConfirmLabel" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered">
+            <div class="modal-content add-modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title" id="deleteConfirmLabel">Confirm Delete</h5>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body text-center">
+                    Are you sure you want to delete?
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">No</button>
+                    <button type="button" class="btn-delete" id="confirm-delete-btn">Yes</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        (function () {
+            const checkboxes = document.querySelectorAll('.delete-checkbox');
+            const selectAll  = document.getElementById('select-all-checkbox');
+            const deleteBtn  = document.getElementById('delete-btn');
+            const form       = document.getElementById('delete-form');
+            const confirmBtn = document.getElementById('confirm-delete-btn');
+
+            function visibleCheckboxes() {
+                return [...checkboxes].filter(cb => cb.closest('tr').style.display !== 'none');
+            }
+
+            function updateDeleteVisibility() {
+                const anyChecked = [...checkboxes].some(cb => cb.checked);
+                deleteBtn.style.display = anyChecked ? 'inline-block' : 'none';
+            }
+
+            function updateSelectAll() {
+                const visible = visibleCheckboxes();
+                const checkedCount = visible.filter(cb => cb.checked).length;
+                if (visible.length === 0 || checkedCount === 0) {
+                    selectAll.checked = false;
+                    selectAll.indeterminate = false;
+                } else if (checkedCount === visible.length) {
+                    selectAll.checked = true;
+                    selectAll.indeterminate = false;
+                } else {
+                    selectAll.checked = false;
+                    selectAll.indeterminate = true;
+                }
+            }
+
+            selectAll.addEventListener('change', () => {
+                visibleCheckboxes().forEach(cb => { cb.checked = selectAll.checked; });
+                updateDeleteVisibility();
+            });
+
+            checkboxes.forEach(cb => cb.addEventListener('change', () => {
+                updateSelectAll();
+                updateDeleteVisibility();
+            }));
+
+            confirmBtn.addEventListener('click', () => form.submit());
+
+            window._updateSelectAll = updateSelectAll;
+        })();
+    </script>
+
+    <!-- Date filter dropdown -->
+    <div id="date-dropdown" class="cat-dropdown date-dropdown" style="display:none;"></div>
+
+    <!-- Category filter dropdown -->
+    <div id="cat-filter-dropdown" class="cat-dropdown cat-filter-dropdown" style="display:none;"></div>
+
+    <!-- Category dropdown -->
+    <div id="cat-dropdown" class="cat-dropdown" style="display:none;"></div>
+
+    <!-- Create new category popup -->
+    <div id="cat-popup-overlay" class="cat-popup-overlay" style="display:none;">
+        <div class="cat-popup-box">
+            <p>New category name</p>
+            <input type="text" id="cat-new-input" class="cat-popup-input" placeholder="e.g. Groceries">
+            <div class="cat-popup-btns">
+                <button id="cat-popup-cancel">Cancel</button>
+                <button id="cat-popup-save">Save</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        (function () {
+            const catSet = new Set({{ categories | tojson }});
+            const dropdown = document.getElementById('cat-dropdown');
+            const popupOverlay = document.getElementById('cat-popup-overlay');
+            const newInput = document.getElementById('cat-new-input');
+            const popupSave = document.getElementById('cat-popup-save');
+            const popupCancel = document.getElementById('cat-popup-cancel');
+
+            let activeCell = null;
+
+            function openDropdown(cell) {
+                activeCell = cell;
+                const current = cell.dataset.category;
+
+                dropdown.innerHTML = '';
+                [...catSet].sort((a, b) => a.localeCompare(b)).forEach(cat => {
+                    const item = document.createElement('div');
+                    item.className = 'cat-drop-item' + (cat === current ? ' cat-drop-current' : '');
+                    item.textContent = cat;
+                    item.addEventListener('click', e => {
+                        e.stopPropagation();
+                        applyCategory(cat);
+                        closeDropdown();
+                    });
+                    dropdown.appendChild(item);
+                });
+
+                const divider = document.createElement('div');
+                divider.className = 'cat-drop-divider';
+                dropdown.appendChild(divider);
+
+                const createNew = document.createElement('div');
+                createNew.className = 'cat-drop-item cat-drop-create';
+                createNew.textContent = '+ Create new';
+                createNew.addEventListener('click', e => {
+                    e.stopPropagation();
+                    closeDropdown();
+                    newInput.value = '';
+                    popupOverlay.style.display = 'flex';
+                    setTimeout(() => newInput.focus(), 50);
+                });
+                dropdown.appendChild(createNew);
+
+                const rect = cell.getBoundingClientRect();
+                dropdown.style.top = rect.bottom + 'px';
+                dropdown.style.left = rect.left + 'px';
+                dropdown.style.minWidth = rect.width + 'px';
+                dropdown.style.display = 'block';
+            }
+
+            function closeDropdown() {
+                dropdown.style.display = 'none';
+            }
+
+            function applyCategory(category) {
+                if (!activeCell) return;
+                const txId = activeCell.dataset.txId;
+                const form = new FormData();
+                form.append('transaction_id', txId);
+                form.append('category', category);
+                fetch('/update_category', { method: 'POST', body: form })
+                    .then(r => {
+                        if (r.ok) {
+                            activeCell.dataset.category = category;
+                            activeCell.querySelector('.category-text').textContent = category;
+                            catSet.add(category);
+                        }
+                    });
+            }
+
+            document.querySelectorAll('.category-cell').forEach(cell => {
+                cell.addEventListener('click', e => {
+                    e.stopPropagation();
+                    if (dropdown.style.display !== 'none' && activeCell === cell) {
+                        closeDropdown();
+                    } else {
+                        openDropdown(cell);
+                    }
+                });
+            });
+
+            document.addEventListener('click', closeDropdown);
+            dropdown.addEventListener('click', e => e.stopPropagation());
+
+            popupSave.addEventListener('click', () => {
+                const name = newInput.value.trim();
+                if (!name) return;
+                applyCategory(name);
+                popupOverlay.style.display = 'none';
+            });
+
+            popupCancel.addEventListener('click', () => {
+                popupOverlay.style.display = 'none';
+            });
+
+            newInput.addEventListener('keydown', e => {
+                if (e.key === 'Enter') popupSave.click();
+                if (e.key === 'Escape') popupOverlay.style.display = 'none';
+            });
+
+            popupOverlay.addEventListener('click', e => {
+                if (e.target === popupOverlay) popupOverlay.style.display = 'none';
+            });
+        })();
+    </script>
+
+    <script>
+        (function () {
+            document.querySelectorAll('.transaction-name-cell').forEach(cell => {
+                const span = cell.querySelector('.transaction-name-text');
+                if (!span) return;
+                let original = span.textContent;
+
+                function startEditing() {
+                    if (span.isContentEditable) return;
+                    original = span.textContent;
+                    span.contentEditable = 'true';
+                    span.classList.add('editing');
+                    span.focus();
+                    const range = document.createRange();
+                    range.selectNodeContents(span);
+                    const sel = window.getSelection();
+                    sel.removeAllRanges();
+                    sel.addRange(range);
+                }
+
+                function finishEditing(save) {
+                    if (!span.isContentEditable) return;
+                    span.contentEditable = 'false';
+                    span.classList.remove('editing');
+                    const newName = span.textContent.trim();
+                    if (!save || !newName || newName === original) {
+                        span.textContent = original;
+                        return;
+                    }
+                    const form = new FormData();
+                    form.append('transaction_id', cell.dataset.txId);
+                    form.append('transaction_name', newName);
+                    fetch('/update_transaction_name', { method: 'POST', body: form })
+                        .then(r => {
+                            if (r.ok) {
+                                span.textContent = newName;
+                                original = newName;
+                            } else {
+                                span.textContent = original;
+                            }
+                        })
+                        .catch(() => { span.textContent = original; });
+                }
+
+                cell.addEventListener('click', e => {
+                    e.stopPropagation();
+                    startEditing();
+                });
+
+                span.addEventListener('keydown', e => {
+                    if (e.key === 'Enter') {
+                        e.preventDefault();
+                        span.blur();
+                    } else if (e.key === 'Escape') {
+                        e.preventDefault();
+                        finishEditing(false);
+                        span.blur();
+                    }
+                });
+
+                span.addEventListener('blur', () => finishEditing(true));
+            });
+        })();
+    </script>
+
+    <script>
+        (function () {
+            const allRows         = document.querySelectorAll('#delete-form tbody tr');
+            const balanceEl       = document.getElementById('user-balance');
+            const filterLabel     = document.getElementById('filter-label');
+            const originalBalance = parseFloat(balanceEl.dataset.original);
+
+            function formatUSD(n) {
+                return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(n);
+            }
+
+            function makeDivider() {
+                const d = document.createElement('div');
+                d.className = 'cat-drop-divider';
+                return d;
+            }
+
+            function makeClearBtn(cb) {
+                const btn = document.createElement('div');
+                btn.className = 'cat-drop-item cat-drop-create';
+                btn.textContent = 'Clear filter';
+                btn.addEventListener('click', e => { e.stopPropagation(); cb(); });
+                return btn;
+            }
+
+            function applyAllFilters() {
+                const dateActive = selectedYMs.size > 0;
+                const catActive  = selectedCats.size > 0;
+                let net = 0;
+                allRows.forEach(r => {
+                    const dateOk = !dateActive || selectedYMs.has(r.dataset.ym);
+                    const catOk  = !catActive  || selectedCats.has(r.dataset.category);
+                    const show   = dateOk && catOk;
+                    r.style.display = show ? '' : 'none';
+                    if (show) {
+                        const val = parseFloat(r.dataset.value);
+                        net += r.dataset.type === 'expense' ? -val : val;
+                    }
+                });
+                dateFilterTh.classList.toggle('filter-active', dateActive);
+                catFilterTh.classList.toggle('filter-active', catActive);
+                const anyActive = dateActive || catActive;
+                balanceEl.textContent = anyActive ? formatUSD(net) : formatUSD(originalBalance);
+                filterLabel.style.display = anyActive ? 'inline' : 'none';
+                if (window._updateSelectAll) window._updateSelectAll();
+            }
+
+            // ── DATE FILTER ───────────────────────────────────────────────────────
+            const dateFilterTh = document.getElementById('date-filter-th');
+            const dateDd       = document.getElementById('date-dropdown');
+            const selectedYMs  = new Set();
+
+            const ymMap = new Map();
+            allRows.forEach(row => {
+                const ym = row.dataset.ym;
+                if (!ym) return;
+                const [yr, mo] = ym.split('-');
+                if (!ymMap.has(yr)) ymMap.set(yr, new Set());
+                ymMap.get(yr).add(mo);
+            });
+            const years = [...ymMap.keys()].sort((a, b) => b - a);
+
+            function monthName(mm) {
+                return new Date(2000, parseInt(mm) - 1, 1).toLocaleString('en-US', { month: 'long' });
+            }
+
+            function buildDateDd() {
+                dateDd.innerHTML = '';
+                years.forEach(yr => {
+                    const months = [...ymMap.get(yr)].sort();
+                    const allSel = months.every(m => selectedYMs.has(yr + '-' + m));
+                    const yearEl = document.createElement('div');
+                    yearEl.className = 'date-drop-year';
+                    yearEl.innerHTML = '<span class="year-check' + (allSel ? ' year-check-full' : '') + '"></span>' + yr;
+                    yearEl.addEventListener('click', e => {
+                        e.stopPropagation();
+                        if (allSel) months.forEach(m => selectedYMs.delete(yr + '-' + m));
+                        else        months.forEach(m => selectedYMs.add(yr + '-' + m));
+                        applyAllFilters();
+                        buildDateDd();
+                    });
+                    dateDd.appendChild(yearEl);
+                    months.forEach(mo => {
+                        const ym  = yr + '-' + mo;
+                        const sel = selectedYMs.has(ym);
+                        const item = document.createElement('div');
+                        item.className = 'date-drop-month' + (sel ? ' selected' : '');
+                        item.innerHTML = '<span class="month-check"></span>' + monthName(mo);
+                        item.addEventListener('click', e => {
+                            e.stopPropagation();
+                            selectedYMs.has(ym) ? selectedYMs.delete(ym) : selectedYMs.add(ym);
+                            applyAllFilters();
+                            buildDateDd();
+                        });
+                        dateDd.appendChild(item);
+                    });
+                });
+                if (selectedYMs.size > 0) {
+                    dateDd.appendChild(makeDivider());
+                    dateDd.appendChild(makeClearBtn(() => { selectedYMs.clear(); applyAllFilters(); closeDateDd(); }));
+                }
+            }
+
+            function openDateDd() {
+                closeCatDd();
+                buildDateDd();
+                const rect = dateFilterTh.getBoundingClientRect();
+                dateDd.style.top  = rect.bottom + 'px';
+                dateDd.style.left = rect.left + 'px';
+                dateDd.style.display = 'block';
+            }
+
+            function closeDateDd() { dateDd.style.display = 'none'; }
+
+            dateFilterTh.addEventListener('click', e => {
+                e.stopPropagation();
+                dateDd.style.display !== 'none' ? closeDateDd() : openDateDd();
+            });
+            document.addEventListener('click', closeDateDd);
+            dateDd.addEventListener('click', e => e.stopPropagation());
+
+            // ── CATEGORY FILTER ───────────────────────────────────────────────────
+            const catFilterTh  = document.getElementById('cat-filter-th');
+            const catDd        = document.getElementById('cat-filter-dropdown');
+            const selectedCats = new Set();
+            const allCats      = [...new Set([...allRows].map(r => r.dataset.category).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+
+            function buildCatDd() {
+                catDd.innerHTML = '';
+                allCats.forEach(cat => {
+                    const sel  = selectedCats.has(cat);
+                    const item = document.createElement('div');
+                    item.className = 'date-drop-month' + (sel ? ' selected' : '');
+                    item.innerHTML = '<span class="month-check"></span>' + cat;
+                    item.addEventListener('click', e => {
+                        e.stopPropagation();
+                        selectedCats.has(cat) ? selectedCats.delete(cat) : selectedCats.add(cat);
+                        applyAllFilters();
+                        buildCatDd();
+                    });
+                    catDd.appendChild(item);
+                });
+                if (selectedCats.size > 0) {
+                    catDd.appendChild(makeDivider());
+                    catDd.appendChild(makeClearBtn(() => { selectedCats.clear(); applyAllFilters(); closeCatDd(); }));
+                }
+            }
+
+            function openCatDd() {
+                closeDateDd();
+                buildCatDd();
+                const rect = catFilterTh.getBoundingClientRect();
+                catDd.style.top  = rect.bottom + 'px';
+                catDd.style.left = rect.left + 'px';
+                catDd.style.display = 'block';
+            }
+
+            function closeCatDd() { catDd.style.display = 'none'; }
+
+            catFilterTh.addEventListener('click', e => {
+                e.stopPropagation();
+                catDd.style.display !== 'none' ? closeCatDd() : openCatDd();
+            });
+            document.addEventListener('click', closeCatDd);
+            catDd.addEventListener('click', e => e.stopPropagation());
+        })();
+    </script>
+
+{% endblock %}

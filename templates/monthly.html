@@ -1,0 +1,265 @@
+{% extends "layout.html" %}
+
+{% block title %}
+    Monthly
+{% endblock %}
+
+{% block main %}
+
+<h2 class="analyze-title">Monthly Spending</h2>
+<p class="analyze-subtitle">Stacked breakdown of expenses by category for each month.</p>
+
+{% if monthly_data %}
+<div class="monthly-controls">
+    <label>
+        From
+        <select id="from-select" class="analyze-select"></select>
+    </label>
+    <label>
+        To
+        <select id="to-select" class="analyze-select"></select>
+    </label>
+    <div class="monthly-mode-toggle" role="radiogroup" aria-label="Chart mode">
+        <label><input type="radio" name="monthly-mode" value="both" checked> Expenses & Deposits</label>
+        <label><input type="radio" name="monthly-mode" value="expenses"> Expenses only</label>
+        <label><input type="radio" name="monthly-mode" value="deposits"> Deposits only</label>
+    </div>
+</div>
+
+<div class="chart-wrap monthly-chart-wrap">
+    <canvas id="monthlyChart"></canvas>
+</div>
+
+<script src="/static/vendor/chart.umd.min.js"></script>
+<script>
+    (function () {
+        const monthlyData = {{ monthly_data | tojson }};
+        const monthNames = ['January','February','March','April','May','June',
+                            'July','August','September','October','November','December'];
+        const monthAbbr  = ['Jan','Feb','Mar','Apr','May','Jun',
+                            'Jul','Aug','Sep','Oct','Nov','Dec'];
+
+        const fromSelect = document.getElementById('from-select');
+        const toSelect   = document.getElementById('to-select');
+        const modeRadios = document.querySelectorAll('input[name="monthly-mode"]');
+
+        monthlyData.forEach((m, i) => {
+            const label = monthNames[m.month - 1] + ' ' + m.year;
+            fromSelect.add(new Option(label, i));
+            toSelect.add(new Option(label, i));
+        });
+        fromSelect.value = 0;
+        toSelect.value   = monthlyData.length - 1;
+
+        function hexToRgb(h) {
+            const v = parseInt(h.slice(1), 16);
+            return [(v >> 16) & 255, (v >> 8) & 255, v & 255];
+        }
+        function rgbToHex(r, g, b) {
+            return '#' + [r, g, b]
+                .map(x => Math.round(x).toString(16).padStart(2, '0'))
+                .join('');
+        }
+        function lerpColor(a, b, t) {
+            const ca = hexToRgb(a), cb = hexToRgb(b);
+            return rgbToHex(
+                ca[0] + (cb[0] - ca[0]) * t,
+                ca[1] + (cb[1] - ca[1]) * t,
+                ca[2] + (cb[2] - ca[2]) * t
+            );
+        }
+
+        const totalLabelPlugin = {
+            id: 'totalLabel',
+            afterDatasetsDraw(chart) {
+                const ctx = chart.ctx;
+                const labelData = chart.$labelData || [];
+                const yScale = chart.scales.y;
+                const meta = chart.getDatasetMeta(0);
+                if (!meta || !labelData.length) return;
+                ctx.save();
+                ctx.fillStyle = '#ffffff';
+                ctx.font = 'bold 12px Arial';
+                ctx.textAlign = 'center';
+                labelData.forEach((d, i) => {
+                    const bar = meta.data[i];
+                    if (!bar || !d.net) return;
+                    const text = (d.net < 0 ? '-$' : '$') +
+                        Math.abs(d.net).toLocaleString('en-US', {
+                            minimumFractionDigits: 0,
+                            maximumFractionDigits: 0
+                        });
+                    const y = yScale.getPixelForValue(d.net);
+                    if (d.net > 0) {
+                        ctx.textBaseline = 'bottom';
+                        ctx.fillText(text, bar.x, y - 4);
+                    } else {
+                        ctx.textBaseline = 'top';
+                        ctx.fillText(text, bar.x, y + 4);
+                    }
+                });
+                ctx.restore();
+            }
+        };
+
+        let chart = null;
+
+        function getMode() {
+            const checked = document.querySelector('input[name="monthly-mode"]:checked');
+            return checked ? checked.value : 'both';
+        }
+
+        function sumValues(obj) {
+            return Object.values(obj).reduce((a, b) => a + b, 0);
+        }
+
+        function render() {
+            let lo = parseInt(fromSelect.value, 10);
+            let hi = parseInt(toSelect.value, 10);
+            if (lo > hi) [lo, hi] = [hi, lo];
+            const slice = monthlyData.slice(lo, hi + 1);
+            const mode = getMode();
+
+            const datasets = [];
+
+            const expColorStart = '#156082';
+            const expColorEnd   = '#00BE4D';
+            const depColorStart = '#6A0094';
+            const depColorEnd   = '#F321FD';
+
+            if (mode === 'expenses') {
+                const t = {};
+                slice.forEach(m => {
+                    Object.entries(m.expenses).forEach(([c, v]) => {
+                        t[c] = (t[c] || 0) + v;
+                    });
+                });
+                const cats = Object.entries(t).sort((a, b) => b[1] - a[1]).map(([c]) => c);
+                const n = cats.length;
+                cats.forEach((cat, idx) => {
+                    const tt = n <= 1 ? 0 : idx / (n - 1);
+                    datasets.push({
+                        label: cat,
+                        data: slice.map(m => m.expenses[cat] || 0),
+                        backgroundColor: lerpColor(expColorStart, expColorEnd, tt),
+                        borderWidth: 0,
+                        borderRadius: 0,
+                        stack: 'flow'
+                    });
+                });
+            } else if (mode === 'deposits') {
+                const t = {};
+                slice.forEach(m => {
+                    Object.entries(m.deposits).forEach(([c, v]) => {
+                        t[c] = (t[c] || 0) + v;
+                    });
+                });
+                const cats = Object.entries(t).sort((a, b) => b[1] - a[1]).map(([c]) => c);
+                const n = cats.length;
+                cats.forEach((cat, idx) => {
+                    const tt = n <= 1 ? 0 : idx / (n - 1);
+                    datasets.push({
+                        label: cat,
+                        data: slice.map(m => -(m.deposits[cat] || 0)),
+                        backgroundColor: lerpColor(depColorStart, depColorEnd, tt),
+                        borderWidth: 0,
+                        borderRadius: 0,
+                        stack: 'flow'
+                    });
+                });
+            } else {
+                // 'both' — single net bar per month, sign-aware color.
+                const nets = slice.map(m => round2(sumValues(m.expenses) - sumValues(m.deposits)));
+                datasets.push({
+                    label: 'Net spending',
+                    data: nets.map(v => v > 0 ? v : 0),
+                    backgroundColor: '#EA0472',
+                    borderWidth: 0,
+                    borderRadius: 0,
+                    stack: 'flow'
+                });
+                datasets.push({
+                    label: 'Net savings',
+                    data: nets.map(v => v < 0 ? v : 0),
+                    backgroundColor: '#00BE4D',
+                    borderWidth: 0,
+                    borderRadius: 0,
+                    stack: 'flow'
+                });
+            }
+
+            const labels = slice.map(m => monthAbbr[m.month - 1] + ' ' + m.year);
+
+            const labelData = slice.map(m => {
+                let net;
+                if (mode === 'expenses') net = sumValues(m.expenses);
+                else if (mode === 'deposits') net = -sumValues(m.deposits);
+                else net = sumValues(m.expenses) - sumValues(m.deposits);
+                return { net: round2(net) };
+            });
+
+            if (chart) chart.destroy();
+
+            const ctx = document.getElementById('monthlyChart').getContext('2d');
+            chart = new Chart(ctx, {
+                type: 'bar',
+                data: { labels, datasets },
+                plugins: [totalLabelPlugin],
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    layout: { padding: { top: 24, bottom: 12 } },
+                    plugins: {
+                        legend: {
+                            position: 'right',
+                            labels: { color: '#ffffff', boxWidth: 14 }
+                        },
+                        tooltip: {
+                            filter: (item) => item.parsed.y !== 0,
+                            callbacks: {
+                                label: (c) => {
+                                    const v = c.parsed.y;
+                                    const suffix = v < 0 ? ' (in)' : '';
+                                    return c.dataset.label + ': $' +
+                                        Math.abs(v).toLocaleString('en-US', {
+                                            minimumFractionDigits: 2,
+                                            maximumFractionDigits: 2
+                                        }) + suffix;
+                                }
+                            }
+                        }
+                    },
+                    scales: {
+                        x: {
+                            stacked: true,
+                            ticks: { color: '#cccccc' },
+                            grid:  { color: 'rgba(255,255,255,0.08)' }
+                        },
+                        y: {
+                            stacked: true,
+                            ticks: {
+                                color: '#cccccc',
+                                callback: v => (v < 0 ? '-$' : '$') + Math.abs(v).toLocaleString()
+                            },
+                            grid: { color: 'rgba(255,255,255,0.08)' },
+                            grace: '10%'
+                        }
+                    }
+                }
+            });
+            chart.$labelData = labelData;
+        }
+
+        function round2(n) { return Math.round(n * 100) / 100; }
+
+        fromSelect.addEventListener('change', render);
+        toSelect.addEventListener('change', render);
+        modeRadios.forEach(r => r.addEventListener('change', render));
+        render();
+    })();
+</script>
+{% else %}
+<p class="recurring-empty">No transactions recorded yet. Add some to see your monthly breakdown.</p>
+{% endif %}
+
+{% endblock %}

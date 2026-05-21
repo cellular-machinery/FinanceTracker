@@ -1,0 +1,218 @@
+{% extends "layout.html" %}
+
+{% block title %}
+    Analyze
+{% endblock %}
+
+{% block main %}
+
+<h2 class="analyze-title">Expense Impact Analyzer</h2>
+<p class="analyze-subtitle">Select one or more expenses and see what you'd save by cutting them over 1, 5, and 10 years.</p>
+
+<form action="/analyze" method="post" id="analyze-form" class="analyze-form">
+    <input type="hidden" name="transaction_ids" id="transaction_ids" value="{{ result.selected_ids | join(',') if result else '' }}">
+
+    <div class="analyze-controls">
+        <input type="text" id="expense-search" class="analyze-search" placeholder="Search expenses by name or category..." autocomplete="off">
+
+        <div class="analyze-options">
+            <label>
+                Frequency
+                <select name="frequency" class="analyze-select">
+                    <option value="onetime"  {% if result and result.frequency == 'onetime' %}selected{% endif %}>One-time</option>
+                    <option value="weekly"   {% if result and result.frequency == 'weekly' %}selected{% endif %}>Weekly</option>
+                    <option value="monthly"  {% if (result and result.frequency == 'monthly') or not result %}selected{% endif %}>Monthly</option>
+                    <option value="yearly"   {% if result and result.frequency == 'yearly' %}selected{% endif %}>Yearly</option>
+                </select>
+            </label>
+            <label>
+                Return rate (%)
+                <input type="number" name="rate" class="analyze-rate" step="0.1" min="0" max="30"
+                    value="{{ result.rate_pct if result else 7 }}">
+            </label>
+            <button type="submit" class="btn-submit" id="analyze-submit" disabled>Analyze Selection</button>
+        </div>
+    </div>
+
+    <div class="analyze-list-wrap">
+        <table class="transactions-table analyze-table">
+            <thead>
+                <tr>
+                    <th class="checkbox-cell"></th>
+                    <th>Transaction</th>
+                    <th>Category</th>
+                    <th>Value</th>
+                    <th>Date</th>
+                </tr>
+            </thead>
+            <tbody id="expense-rows">
+                {% for e in expenses %}
+                <tr class="analyze-row {% if result and e['id'] in result.selected_ids %}selected{% endif %}"
+                    data-id="{{ e['id'] }}"
+                    data-name="{{ e['transaction_name']|lower }}"
+                    data-category="{{ e['category']|lower }}">
+                    <td class="checkbox-cell">
+                        <span class="analyze-checkbox"></span>
+                    </td>
+                    <td>{{ e['transaction_name'] }}</td>
+                    <td>{{ e['category'] }}</td>
+                    <td>{{ e['value'] | usd }}</td>
+                    <td>{{ e['date'] | format_date }}</td>
+                </tr>
+                {% endfor %}
+                {% if not expenses %}
+                <tr><td colspan="5" style="padding:20px;">No expenses recorded yet.</td></tr>
+                {% endif %}
+            </tbody>
+        </table>
+    </div>
+</form>
+
+{% if result %}
+<section class="analyze-results">
+    <h3 class="analyze-results-title">
+        If you cut
+        {% if result.transactions | length == 1 %}
+            <span class="accent">{{ result.transactions[0].transaction_name }}</span>
+        {% else %}
+            <span class="accent">{{ result.transactions | length }} expenses</span>
+        {% endif %}
+        ({{ result.amount | usd }}
+        {% if result.frequency == 'onetime' %}one-time{% else %}{{ result.frequency }}{% endif %})
+        and invested the savings at {{ result.rate_pct }}%:
+    </h3>
+    {% if result.transactions | length > 1 %}
+    <ul class="analyze-tx-list">
+        {% for tx in result.transactions %}
+        <li>{{ tx.transaction_name }} &mdash; {{ tx.value | usd }}</li>
+        {% endfor %}
+    </ul>
+    {% endif %}
+
+    <div class="savings-cards">
+        <div class="savings-card">
+            <div class="savings-label">1 Year</div>
+            <div class="savings-value">{{ result.one_year | usd }}</div>
+        </div>
+        <div class="savings-card">
+            <div class="savings-label">5 Years</div>
+            <div class="savings-value">{{ result.five_year | usd }}</div>
+        </div>
+        <div class="savings-card">
+            <div class="savings-label">10 Years</div>
+            <div class="savings-value">{{ result.ten_year | usd }}</div>
+        </div>
+    </div>
+
+    <div class="chart-wrap">
+        <canvas id="savingsChart"></canvas>
+    </div>
+</section>
+
+<script src="/static/vendor/chart.umd.min.js"></script>
+<script>
+    (function () {
+        const months  = {{ result.months | tojson }};
+        const savings = {{ result.savings | tojson }};
+        const labels  = months.map(m => (m / 12).toFixed(1) + 'y');
+
+        const ctx = document.getElementById('savingsChart').getContext('2d');
+        new Chart(ctx, {
+            type: 'line',
+            data: {
+                labels: labels,
+                datasets: [{
+                    label: 'Projected Savings',
+                    data: savings,
+                    borderColor: '#00BE4D',
+                    backgroundColor: 'rgba(0, 190, 77, 0.15)',
+                    fill: true,
+                    tension: 0.25,
+                    pointRadius: 0,
+                    borderWidth: 2
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: {
+                    legend: { labels: { color: '#ffffff' } },
+                    tooltip: {
+                        callbacks: {
+                            label: (ctx) => '$' + ctx.parsed.y.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})
+                        }
+                    }
+                },
+                scales: {
+                    x: {
+                        ticks: {
+                            color: '#cccccc',
+                            maxRotation: 0,
+                            minRotation: 0,
+                            autoSkip: false,
+                            callback: function (val, idx) {
+                                const m = months[idx];
+                                return m % 12 === 0 ? (m / 12) + 'y' : '';
+                            }
+                        },
+                        grid: { color: 'rgba(255,255,255,0.08)' }
+                    },
+                    y: {
+                        ticks: {
+                            color: '#cccccc',
+                            callback: (v) => '$' + v.toLocaleString()
+                        },
+                        grid: { color: 'rgba(255,255,255,0.08)' }
+                    }
+                }
+            }
+        });
+    })();
+</script>
+{% endif %}
+
+<script>
+    (function () {
+        const search  = document.getElementById('expense-search');
+        const rows    = document.querySelectorAll('.analyze-row');
+        const hidden  = document.getElementById('transaction_ids');
+        const submit  = document.getElementById('analyze-submit');
+
+        const selectedIds = new Set(
+            hidden.value ? hidden.value.split(',').map(Number) : []
+        );
+
+        function syncHidden() {
+            hidden.value = [...selectedIds].join(',');
+        }
+        function syncSubmit() {
+            submit.disabled = selectedIds.size === 0;
+        }
+        syncSubmit();
+
+        rows.forEach(row => {
+            row.addEventListener('click', () => {
+                const id = Number(row.dataset.id);
+                if (selectedIds.has(id)) {
+                    selectedIds.delete(id);
+                    row.classList.remove('selected');
+                } else {
+                    selectedIds.add(id);
+                    row.classList.add('selected');
+                }
+                syncHidden();
+                syncSubmit();
+            });
+        });
+
+        search.addEventListener('input', () => {
+            const q = search.value.trim().toLowerCase();
+            rows.forEach(r => {
+                const hit = !q || r.dataset.name.includes(q) || r.dataset.category.includes(q);
+                r.style.display = hit ? '' : 'none';
+            });
+        });
+    })();
+</script>
+
+{% endblock %}
