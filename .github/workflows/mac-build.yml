@@ -24,7 +24,7 @@ jobs:
       
       - name: Build app
         run: |
-          pyinstaller --onefile app.py
+          pyinstaller --windowed --name FinanceTracker app.py
       
       - name: Upload artifact
         uses: actions/upload-artifact@v4
